@@ -11,6 +11,22 @@ const etat=p=>`<b style="color:var(${coul[p.etat]})">${p.etat}</b>`;
 const resas=()=>q(sb.from('reservations').select('*,clients(nom)').eq('st','attente').gt('t',new Date(Date.now()-6e5).toISOString()).order('t'));
 const top5=async()=>(await rpc('classement')).map((c,i)=>`<div class="r"><span>${i+1}. ${esc(c.nom)}</span><b>${c.pts} pts</b></div>`).join('')||'<small>Pas encore de matchs ce mois.</small>';
 
+const ERR=[
+[/failed to fetch|networkerror|load failed/i,"Pas de connexion au serveur. Vérifie ton internet, sinon appelle l'employé."],
+[/invalid api key|no api key/i,"Problème de configuration du site. Appelle l'employé."],
+[/already registered/i,"Ce numéro a déjà une carte. Utilise « Connexion »."],
+[/invalid login/i,"Numéro ou mot de passe incorrect."],
+[/password should/i,"Mot de passe trop court : 6 caractères au minimum."],
+[/not confirmed/i,"Compte non activé. Appelle l'employé."],
+[/rate limit|too many/i,"Trop d'essais. Attends quelques minutes."],
+[/email.*invalid|invalid.*email|signups? (not allowed|disabled)|database error|schema cache|does not exist|permission denied/i,"Problème de configuration du site. Appelle l'employé."]];
+function message(t,ok){let b=$('msg');if(!b){b=document.createElement('div');b.id='msg';b.setAttribute('role','alert');document.body.appendChild(b)}
+b.textContent=t;b.style.cssText='position:fixed;left:12px;right:12px;top:12px;margin:auto;max-width:520px;z-index:99;padding:14px 18px;border-radius:4px 18px;text-align:center;font-weight:700;color:#fff;cursor:pointer;box-shadow:0 10px 30px #000c;border:1px solid #ff8a94;background:'+(ok?'#14563a':'#8f0b1f');
+b.onclick=()=>b.remove();clearTimeout(b.h);b.h=setTimeout(()=>b.remove(),6000)}
+function erreur(x){const m=x.message||String(x);console.error(x);const f=ERR.find(e=>e[0].test(m));message(f?f[1]:m)}
+const exige=(c,m)=>{if(!c)throw Error(m)};
+const tel=id=>{const t=v(id).replace(/\s/g,'');exige(/^\d{8}$/.test(t),'Le numéro doit contenir 8 chiffres.');return t};
+
 async function client(){
 const[postes,res,ts,cl]=await Promise.all([rpc('etat_postes'),resas(),rpc('liste_tournois'),top5()]);
 const n=Math.min(10,Math.floor(me.pts/30));
@@ -49,22 +65,27 @@ function stop(){if(scan){const s=scan;scan=null;s.stop().catch(()=>{})}}
 const A={
 view:i=>{stop();view=i},tab:i=>{stop();tab=i},
 out:async()=>{stop();view='client';await sb.auth.signOut()},
-reg:async()=>{if(!v('n')||!/^\d{8}$/.test(v('t')))throw Error('Nom et téléphone (8 chiffres) obligatoires');
-await q(sb.auth.signUp({email:mail(v('t')),password:v('pw'),options:{data:{nom:v('n'),parrain:v('pr')}}}))},
-login:async()=>{await q(sb.auth.signInWithPassword({email:mail(v('lt')),password:v('lp')}))},
+reg:async()=>{exige(v('n'),'Écris ton nom.');const t=tel('t'),p=v('pw'),pr=v('pr');
+exige(p.length>=6,'Mot de passe trop court : 6 caractères au minimum.');
+exige(!pr||/^[0-9a-f]{8}$/i.test(pr),'Code parrain invalide (8 caractères). Laisse vide si tu n\'en as pas.');
+const d=await q(sb.auth.signUp({email:mail(t),password:p,options:{data:{nom:v('n'),parrain:pr}}}));
+exige(d.session,"Compte créé mais non activé. Appelle l'employé.");
+const c=await q(sb.from('clients').select('parrain').eq('id',d.user.id).single());
+if(pr&&!c.parrain)message("Carte créée, mais ce code parrain n'existe pas.");else message('Carte créée, bienvenue !',true)},
+login:async()=>{const t=tel('lt');exige(v('lp'),'Écris ton mot de passe.');await q(sb.auth.signInWithPassword({email:mail(t),password:v('lp')}))},
 scan:async()=>{stop();scan=new Html5Qrcode('reader');await scan.start({facingMode:'environment'},{fps:10,qrbox:200},c=>{if(!scan)return;saisi=c;$('code').value=c;stop()});return false},
-encaisser:async()=>{alert(await rpc('encaisser',{p_code:v('code'),p_n:+v('nb'),p_gratuit:v('pay')==='gratuit'}));saisi=''},
+encaisser:async()=>{exige(v('code'),'Scanne ou écris le code du client.');message(await rpc('encaisser',{p_code:v('code'),p_n:+v('nb'),p_gratuit:v('pay')==='gratuit'}),true);saisi=''},
 reserver:async()=>{if(!v('rt'))throw Error('Choisis une date');await rpc('reserver',{p_poste:+v('rp'),p_t:new Date(v('rt')).toISOString()})},
 annuler:async i=>{await rpc('changer_reservation',{p_id:+i,p_st:'annule'})},
 venu:async i=>{await rpc('changer_reservation',{p_id:+i,p_st:'venu'})},
 join:async i=>{await rpc('rejoindre',{p_id:+i})},
 occ:async i=>{const[id,o]=i.split(':');await q(sb.from('postes').update({occ:o==='true'}).eq('id',id))},
 addp:async i=>{await q(sb.from('postes').insert({id:+i}))},
-creer:async()=>{await q(sb.from('tournois').insert({jeu:v('tj'),t:new Date(v('tt')).toISOString(),frais:+v('tf'),places:+v('tp'),cadeau:v('tc')}))},
+creer:async()=>{exige(v('tj')&&v('tt')&&+v('tp')>1,'Remplis le jeu, la date et les places (2 au minimum).');await q(sb.from('tournois').insert({jeu:v('tj'),t:new Date(v('tt')).toISOString(),frais:+v('tf'),places:+v('tp'),cadeau:v('tc')}))},
 suppr:async i=>{await q(sb.from('tournois').delete().eq('id',i))},
-cfg:async()=>{await q(sb.from('cfg').update({h1:+v('h1'),h2:+v('h2')}).eq('id',1));alert('Enregistré')}};
-document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;b.disabled=true;
-try{if(await A[b.dataset.a](b.dataset.i)!==false)await render()}catch(x){alert(x.message||x)}b.disabled=false});
+cfg:async()=>{await q(sb.from('cfg').update({h1:+v('h1'),h2:+v('h2')}).eq('id',1));message('Enregistré',true)}};
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;$('msg')?.remove();b.disabled=true;
+try{if(await A[b.dataset.a](b.dataset.i)!==false)await render()}catch(x){erreur(x)}b.disabled=false});
 setInterval(async()=>{if(!me||view!=='client'||document.hidden)return;const{data}=await sb.from('clients').select('code,pts').eq('id',me.id).single();if(data&&(data.code!==me.code||data.pts!==me.pts))render()},5000);
 addEventListener('pointermove',e=>{const c=$('qr')&&$('qr').closest('section');if(!c)return;const r=c.getBoundingClientRect(),x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5,d=Math.abs(x)<.5&&Math.abs(y)<.5;
 c.style.animation=d?'none':'';c.style.transform=d?`perspective(800px) rotateY(${x*16}deg) rotateX(${-y*16}deg)`:''});

@@ -48,16 +48,17 @@ if(tab==='dashboard'){const[s,c,cl]=await Promise.all([rpc('stats'),q(sb.from('c
 h=sec('Recette',Object.entries({"Aujourd'hui (DT)":s.jour,'Ce mois (DT)':s.mois,Matchs:s.matchs,'Matchs blech':s.gratuits,Clients:s.clients,'Heure la plus chargée':s.heure??'-'}).map(([k,x])=>`<div class="r">${k}<b>${x}</b></div>`).join(''))+sec('Meilleurs clients',cl)+sec('Double points (lundi à vendredi)',`<input id="h1" type="number" value="${c.h1}"><input id="h2" type="number" value="${c.h2}"><button data-a="cfg">Enregistrer</button>`)}
 return ['encaisser','postes','tournois','dashboard'].map(t=>`<button class="s ${tab===t?'on':''}" data-a="tab" data-i="${t}">${t}</button>`).join('')+h}
 
-const accueil=()=>sec('Inscription',`<input id="n" placeholder="Nom"><input id="t" inputmode="tel" placeholder="Téléphone (8 chiffres)"><input id="pw" type="password" placeholder="Mot de passe (6 caractères min.)"><input id="pr" placeholder="Code parrain (optionnel)"><button data-a="reg">Créer ma carte</button>`)+sec('Connexion',`<input id="lt" placeholder="Téléphone"><input id="lp" type="password" placeholder="Mot de passe"><button data-a="login">Entrer</button>`);
+const EMP=!!window.EMPLOYE;
+const accueil=()=>EMP?sec('Espace employé',`<input id="lt" inputmode="tel" placeholder="Téléphone"><input id="lp" type="password" placeholder="Mot de passe"><button data-a="login">Entrer</button>`):sec('Inscription',`<input id="n" placeholder="Nom"><input id="t" inputmode="tel" placeholder="Téléphone (8 chiffres)"><input id="pw" type="password" placeholder="Mot de passe (6 caractères min.)"><input id="pr" placeholder="Code parrain (optionnel)"><button data-a="reg">Créer ma carte</button>`)+sec('Connexion',`<input id="lt" placeholder="Téléphone"><input id="lp" type="password" placeholder="Mot de passe"><button data-a="login">Entrer</button>`);
 
 async function render(){const k=++tour;
 const{data:{session}}=await sb.auth.getSession();
 let h,nav='';
 if(!session){me=null;h=accueil()}else{
 me=await q(sb.from('clients').select().eq('id',session.user.id).single());
-staff=await rpc('est_staff');if(!staff)view='client';
-nav=(staff?btn('view','client','Client')+btn('view','employe','Employé'):'')+btn('out','','Déconnexion');
-h=await(view==='client'?client():employe())}
+staff=await rpc('est_staff');if(!staff)view='client';else if(EMP)view='employe';
+nav=(staff&&!EMP?btn('view','client','Client')+btn('view','employe','Employé'):'')+btn('out','','Déconnexion');
+h=EMP&&!staff?sec('Accès refusé',"Ce compte n'est pas un compte employé."):await(view==='client'?client():employe())}
 if(k!==tour)return;
 $('nav').innerHTML=nav;$('app').innerHTML=h;
 if($('qr'))new QRCode($('qr'),{text:me.code,width:180,height:180})}
